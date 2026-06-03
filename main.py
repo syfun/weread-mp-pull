@@ -1,5 +1,8 @@
 import json
+import os
+import sys
 import time
+from pathlib import Path
 
 import httpx
 import pendulum
@@ -24,14 +27,14 @@ class MPArticles(BaseModel):
     articles: list[Article]
 
 
-def list_articles(book_id: str, synckey: int, skey: str) -> list:
+def list_articles(book_id: str, synckey: int, skey: str, vid: str) -> list:
     url = "https://i.weread.qq.com/book/articles"
     resp = httpx.get(
         url,
         params={
             "bookId": book_id,
             "version": 2,
-            "vid": "206958429",
+            "vid": vid,
             "skey": skey,
             "offset": 0,
             "count": 1,
@@ -40,6 +43,7 @@ def list_articles(book_id: str, synckey: int, skey: str) -> list:
     )
     reviews = resp.json().get("reviews", [])
     if not reviews:
+        print(f"no articles for {book_id}")
         return []
 
     articles = []
@@ -57,33 +61,14 @@ def list_articles(book_id: str, synckey: int, skey: str) -> list:
     return articles
 
 
-mp_list = [
-    MP(name="北极星电力交易学社", book_id="MP_WXS_3191959537"),
-    MP(name="光伏资讯", book_id="MP_WXS_3076412918"),
-    MP(name="北极星太阳能光伏网", book_id="MP_WXS_2395007964"),
-    MP(name="365光伏", book_id="MP_WXS_3235510851"),
-    MP(name="光伏們", book_id="MP_WXS_3016566024"),
-]
-
-
-def to_markdown(data: list) -> str:
-    result = "# 📅 光伏资讯日报 · 2026-06-01\n"
-    for item in data:
-        result += f"## {item['mp_name']}\n\n"
-        for article in item["articles"]:
-            result += f"- [{article.title}](https://mp.weixin.qq.com/s/{article.id})\n"
-        result += "\n"
-    return result
-
-
-def to_feishu(date: pendulum.DateTime, data: list) -> dict:
+def to_feishu(date: str, data: list[MPArticles], title: str) -> dict:
     elements = []
     for item in data:
         if elements:
             elements.append({"tag": "hr"})
 
-        elements.append({"tag": "markdown", "content": f"**🔹 {item['mp_name']}**"})
-        for article in item["articles"]:
+        elements.append({"tag": "markdown", "content": f"**🔹 {item.mp_name}**"})
+        for article in item.articles:
             elements.append(
                 {
                     "tag": "markdown",
@@ -91,7 +76,6 @@ def to_feishu(date: pendulum.DateTime, data: list) -> dict:
                 }
             )
 
-    date_str = date.format("YYYY-MM-DD")
     return {
         "msg_type": "interactive",
         "card": {
@@ -100,7 +84,7 @@ def to_feishu(date: pendulum.DateTime, data: list) -> dict:
             "header": {
                 "title": {
                     "tag": "plain_text",
-                    "content": f"📅 光伏资讯日报 · {date_str}",
+                    "content": f"📅 {title} · {date}",
                 },
                 "template": "blue",
             },
@@ -109,8 +93,10 @@ def to_feishu(date: pendulum.DateTime, data: list) -> dict:
     }
 
 
-def push_to_feishu(date: pendulum.DateTime, data: list, webhooks: list[str]) -> None:
-    card = to_feishu(date, data)
+def push_to_feishu(
+    date: str, data: list[MPArticles], webhooks: list[str], title: str
+) -> None:
+    card = to_feishu(date, data, title)
     for webhook in webhooks:
         response = httpx.post(webhook, json=card)
         if response.status_code != 200:
@@ -122,15 +108,37 @@ def push_to_feishu(date: pendulum.DateTime, data: list, webhooks: list[str]) -> 
 
 
 def save_data(date: str, data: list[MPArticles]):
-    with open(f"./data/{date}.json", "w") as f:
+    output_dir = Path(__file__).parent / "data"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with open(output_dir / f"{date}.json", "w") as f:
         d = [item.model_dump() for item in data]
         json.dump(d, f, indent=2, ensure_ascii=False)
 
 
+def load_config() -> dict:
+    config_path = Path(__file__).parent / "config.json"
+    if not config_path.exists():
+        print(
+            f"Config file not found: {config_path}\n"
+            "Please copy config.example.json to config.json and fill in your values.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    with open(config_path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 if __name__ == "__main__":
-    with open("./tmp/weread_skey.txt") as f:
-        skey = f.read().strip()
-    print(f"Using skey: {skey}")
+    config = load_config()
+    vid = config["vid"]
+    webhooks = config["webhooks"]
+    mp_list = [MP(**item) for item in config["mp_list"]]
+
+    skey = os.environ.get("WEREAD_SKEY", "")
+    if not skey:
+        print("WEREAD_SKEY environment variable not set", file=sys.stderr)
+        sys.exit(1)
+    print(f"Using skey: {skey[:8]}...")
 
     data = []
     yesterday = pendulum.yesterday()
@@ -138,12 +146,10 @@ if __name__ == "__main__":
     print(f"Fetching articles for yesterday ({date})...")
     for mp in mp_list:
         print(f"Fetching articles for {mp.name}...")
-        articles = list_articles(mp.book_id, int(yesterday.timestamp()), skey)
+        articles = list_articles(mp.book_id, int(yesterday.timestamp()), skey, vid)
         data.append(MPArticles(mp_name=mp.name, articles=articles))
         time.sleep(1)
 
     save_data(date, data)
 
-    webhook1 = "https://open.feishu.cn/open-apis/bot/v2/hook/3812685e-8d9a-4ccd-adeb-9bf6b4b4c238"
-    webhook2 = "https://open.feishu.cn/open-apis/bot/v2/hook/ee843415-b882-4572-98ed-31f3cd408fb8"
-    push_to_feishu(yesterday, data, [webhook1, webhook2])
+    push_to_feishu(date, data, webhooks, config.get("daily_title", "资讯日报"))

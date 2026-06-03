@@ -1,0 +1,15 @@
+{
+  "daily_title": "资讯日报",
+  "vid": "your_vid_here",
+  "skill_api_key": "your_skill_api_key_here",
+  "network_service": "Wi-Fi",
+  "proxy_host": "127.0.0.1",
+  "proxy_port": 8080,
+  "webhooks": ["https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxxxx"],
+  "mp_list": [
+    {
+      "name": "公众号名称",
+      "book_id": "MP_WXS_xxxxxxxxxxx"
+    }
+  ]
+}

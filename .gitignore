@@ -10,3 +10,7 @@ wheels/
 .venv
 tmp/
 data/
+.python-version
+
+# Local config (contains secrets)
+config.json
